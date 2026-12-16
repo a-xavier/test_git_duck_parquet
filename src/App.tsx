@@ -1,73 +1,143 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
+import { scaleBand, scaleLinear } from 'd3-scale'
 import * as duckdb from '@duckdb/duckdb-wasm'
 import duckdbWasm from '@duckdb/duckdb-wasm/dist/duckdb-mvp.wasm?url'
 import duckdbWorker from '@duckdb/duckdb-wasm/dist/duckdb-browser-mvp.worker.js?url'
 import './App.css'
 
 type Row = Record<string, unknown>
+type QueryName = 'category' | 'region' | 'month'
+
+const schema = [
+  ['id', 'BIGINT'], ['event_date', 'DATE'], ['category', 'VARCHAR'],
+  ['region', 'VARCHAR'], ['product', 'VARCHAR'], ['amount', 'DOUBLE'],
+  ['quantity', 'INTEGER'], ['score', 'DOUBLE'], ['active', 'BOOLEAN'],
+  ['source', 'VARCHAR'], ...Array.from({ length: 10 }, (_, i) => [`attr_0${i + 1}`, 'VARCHAR']),
+]
+
+const queries: Record<QueryName, string> = {
+  category: `
+    SELECT category AS label, ROUND(SUM(amount), 2) AS total, SUM(quantity) AS quantity
+    FROM 'data.parquet' GROUP BY category ORDER BY total DESC`,
+  region: `
+    SELECT region AS label, ROUND(SUM(amount), 2) AS total, SUM(quantity) AS quantity
+    FROM 'data.parquet' GROUP BY region ORDER BY total DESC`,
+  month: `
+    SELECT strftime(event_date, '%Y-%m') AS label, ROUND(SUM(amount), 2) AS total, SUM(quantity) AS quantity
+    FROM 'data.parquet' GROUP BY label ORDER BY label`,
+}
 
 function App() {
+  const connection = useRef<duckdb.AsyncDuckDBConnection | null>(null)
+  const db = useRef<duckdb.AsyncDuckDB | null>(null)
+  const [queryName, setQueryName] = useState<QueryName>('category')
   const [rows, setRows] = useState<Row[]>([])
   const [error, setError] = useState('')
+  const [loading, setLoading] = useState(true)
+  const [ready, setReady] = useState(false)
 
   useEffect(() => {
-    let connection: duckdb.AsyncDuckDBConnection | undefined
-    let db: duckdb.AsyncDuckDB | undefined
+    let worker: Worker | undefined
 
-    async function queryParquet() {
+    async function initialize() {
       try {
-        const worker = new Worker(duckdbWorker)
-        db = new duckdb.AsyncDuckDB(new duckdb.ConsoleLogger(), worker)
-        await db.instantiate(duckdbWasm)
-
+        worker = new Worker(duckdbWorker)
+        db.current = new duckdb.AsyncDuckDB(new duckdb.ConsoleLogger(), worker)
+        await db.current.instantiate(duckdbWasm)
         const parquet = await fetch(`${import.meta.env.BASE_URL}data.parquet`)
-        await db.registerFileBuffer(
+        await db.current.registerFileBuffer(
           'data.parquet',
           new Uint8Array(await parquet.arrayBuffer()),
         )
-
-        connection = await db.connect()
-        const result = await connection.query(
-          "SELECT * FROM 'data.parquet' LIMIT 100",
-        )
-        setRows(result.toArray() as unknown as Row[])
+        connection.current = await db.current.connect()
+        setReady(true)
+        setLoading(false)
       } catch (caught) {
         setError(caught instanceof Error ? caught.message : String(caught))
+        setLoading(false)
       }
     }
 
-    void queryParquet()
-
+    void initialize()
     return () => {
-      void connection?.close()
-      void db?.terminate()
+      void connection.current?.close()
+      void db.current?.terminate()
+      worker?.terminate()
     }
   }, [])
+
+  useEffect(() => {
+    if (!ready || !connection.current) return
+    setLoading(true)
+    void connection.current.query(queries[queryName]).then((result) => {
+      setRows(result.toArray() as unknown as Row[])
+      setLoading(false)
+    }).catch((caught: unknown) => {
+      setError(caught instanceof Error ? caught.message : String(caught))
+      setLoading(false)
+    })
+  }, [queryName, ready])
+
+  const chart = useMemo(() => {
+    const width = 720
+    const height = 320
+    const margin = { top: 20, right: 20, bottom: 55, left: 70 }
+    const labels = rows.map((row) => String(row.label))
+    const max = Math.max(...rows.map((row) => Number(row.total)), 0)
+    const x = scaleBand<string>().domain(labels).range([margin.left, width - margin.right]).padding(0.2)
+    const y = scaleLinear().domain([0, max]).nice().range([height - margin.bottom, margin.top])
+    return { width, height, margin, x, y, max }
+  }, [rows])
 
   return (
     <main>
       <h1>DuckDB + Parquet</h1>
       <p>
-        Querying <code>public/data.parquet</code> in your browser (first 100
-        rows).
+        200,000 rows and 20 columns queried locally in your browser.
       </p>
+
+      <section className="controls">
+        <label htmlFor="query">Choose a query</label>
+        <select id="query" value={queryName} onChange={(event) => setQueryName(event.target.value as QueryName)}>
+          <option value="category">Revenue by category</option>
+          <option value="region">Revenue by region</option>
+          <option value="month">Revenue by month</option>
+        </select>
+      </section>
+
       {error ? <pre className="error">{error}</pre> : null}
-      {rows.length > 0 ? (
-        <table>
-          <thead>
-            <tr>{Object.keys(rows[0]).map((key) => <th key={key}>{key}</th>)}</tr>
-          </thead>
-          <tbody>
-            {rows.map((row, index) => (
-              <tr key={index}>
-                {Object.values(row).map((value, cellIndex) => (
-                  <td key={cellIndex}>{String(value)}</td>
-                ))}
-              </tr>
-            ))}
-          </tbody>
-        </table>
-      ) : error ? null : <p>Loading…</p>}
+      {loading ? <p>Loading query…</p> : null}
+      {!loading && rows.length > 0 ? (
+        <>
+          <svg className="chart" viewBox={`0 0 ${chart.width} ${chart.height}`} role="img" aria-label="Revenue bar chart">
+            {rows.map((row) => {
+              const label = String(row.label)
+              const value = Number(row.total)
+              const barX = chart.x(label) ?? 0
+              const barHeight = chart.y(0) - chart.y(value)
+              return (
+                <g key={label}>
+                  <rect x={barX} y={chart.y(value)} width={chart.x.bandwidth()} height={barHeight} />
+                  <text className="bar-label" x={barX + chart.x.bandwidth() / 2} y={chart.y(value) - 6}>{value.toLocaleString()}</text>
+                  <text className="axis-label" textAnchor="middle" x={barX + chart.x.bandwidth() / 2} y={chart.height - 25}>{label}</text>
+                </g>
+              )
+            })}
+            <text className="axis-title" transform={`translate(16 ${chart.height / 2}) rotate(-90)`}>Revenue</text>
+            <text className="axis-title" x={chart.width / 2} y={chart.height - 4}>Group</text>
+          </svg>
+
+          <table>
+            <thead><tr><th>Group</th><th>Revenue</th><th>Quantity</th></tr></thead>
+            <tbody>{rows.map((row) => <tr key={String(row.label)}><td>{String(row.label)}</td><td>{Number(row.total).toLocaleString()}</td><td>{String(row.quantity)}</td></tr>)}</tbody>
+          </table>
+        </>
+      ) : null}
+
+      <details>
+        <summary>Data schema</summary>
+        <table className="schema"><thead><tr><th>Column</th><th>Type</th></tr></thead><tbody>{schema.map(([name, type]) => <tr key={name}><td><code>{name}</code></td><td>{type}</td></tr>)}</tbody></table>
+      </details>
     </main>
   )
 }
