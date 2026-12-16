@@ -1,0 +1,8 @@
+:root {
+  font: 16px/1.5 system-ui, sans-serif;
+  color: #111827;
+  background: #fff;
+}
+
+body { margin: 0; }
+code { font-family: ui-monospace, monospace; }

@@ -1,0 +1,23 @@
+main {
+  max-width: 720px;
+  margin: 4rem auto;
+  padding: 0 1rem;
+}
+
+h1 { margin-bottom: .25rem; }
+p { color: #555; }
+
+table {
+  width: 100%;
+  margin-top: 2rem;
+  border-collapse: collapse;
+}
+
+th, td {
+  padding: .65rem;
+  text-align: left;
+  border-bottom: 1px solid #ddd;
+}
+
+th { background: #f3f4f6; }
+.error { color: #b91c1c; white-space: pre-wrap; }
