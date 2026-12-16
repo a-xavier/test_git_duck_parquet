@@ -46,10 +46,15 @@ function App() {
         db.current = new duckdb.AsyncDuckDB(new duckdb.ConsoleLogger(), worker)
         await db.current.instantiate(duckdbWasm)
         console.log(`DuckDB worker initialized in ${(performance.now() - workerInitStartedAt).toFixed(2)} ms`)
-        const parquet = await fetch(`${import.meta.env.BASE_URL}data.parquet`)
-        await db.current.registerFileBuffer(
+        const parquetUrl = new URL(
+          `${import.meta.env.BASE_URL}data.parquet`,
+          document.baseURI,
+        ).href
+        await db.current.registerFileURL(
           'data.parquet',
-          new Uint8Array(await parquet.arrayBuffer()),
+          parquetUrl,
+          duckdb.DuckDBDataProtocol.HTTP,
+          false,
         )
         connection.current = await db.current.connect()
         setReady(true)
@@ -67,7 +72,7 @@ function App() {
       worker?.terminate()
     }
   }, [])
-
+ 
   useEffect(() => {
     if (!ready || !connection.current) return
     setLoading(true)
