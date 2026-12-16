@@ -41,9 +41,11 @@ function App() {
 
     async function initialize() {
       try {
+        const workerInitStartedAt = performance.now()
         worker = new Worker(duckdbWorker)
         db.current = new duckdb.AsyncDuckDB(new duckdb.ConsoleLogger(), worker)
         await db.current.instantiate(duckdbWasm)
+        console.log(`DuckDB worker initialized in ${(performance.now() - workerInitStartedAt).toFixed(2)} ms`)
         const parquet = await fetch(`${import.meta.env.BASE_URL}data.parquet`)
         await db.current.registerFileBuffer(
           'data.parquet',
