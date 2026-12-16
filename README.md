@@ -1,6 +1,6 @@
 # Vite + DuckDB-WASM + Parquet
 
-Minimal static site that queries `public/data.parquet` in the browser with DuckDB-WASM.
+Minimal static site that queries `public/data.parquet` in the browser with DuckDB-WASM. The included sample contains 200,000 rows and 20 columns and is approximately 20 MB. The demo renders the first 100 rows.
 
 ```bash
 npm install

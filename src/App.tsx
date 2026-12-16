@@ -27,7 +27,9 @@ function App() {
         )
 
         connection = await db.connect()
-        const result = await connection.query("SELECT * FROM 'data.parquet'")
+        const result = await connection.query(
+          "SELECT * FROM 'data.parquet' LIMIT 100",
+        )
         setRows(result.toArray() as unknown as Row[])
       } catch (caught) {
         setError(caught instanceof Error ? caught.message : String(caught))
@@ -45,7 +47,10 @@ function App() {
   return (
     <main>
       <h1>DuckDB + Parquet</h1>
-      <p>Querying <code>public/data.parquet</code> in your browser.</p>
+      <p>
+        Querying <code>public/data.parquet</code> in your browser (first 100
+        rows).
+      </p>
       {error ? <pre className="error">{error}</pre> : null}
       {rows.length > 0 ? (
         <table>
