@@ -1,8 +1,8 @@
 main { max-width: 860px; margin: 3rem auto; padding: 0 1rem; }
 h1 { margin-bottom: .25rem; }
 p { color: #555; }
-.controls { display: flex; align-items: center; gap: .75rem; margin: 2rem 0 1rem; }
-select { padding: .5rem; font: inherit; }
+.controls { display: flex; flex-wrap: wrap; align-items: center; gap: .75rem; margin: 2rem 0 1rem; }
+input, select { padding: .5rem; font: inherit; }
 .chart { width: 100%; margin: 1rem 0; overflow: visible; }
 .chart rect { fill: #2563eb; }
 .chart rect:hover { fill: #7c3aed; }

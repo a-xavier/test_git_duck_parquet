@@ -18,72 +18,134 @@ const schema = [
 const queries: Record<QueryName, string> = {
   category: `
     SELECT category AS label, ROUND(SUM(amount), 2) AS total, SUM(quantity) AS quantity
-    FROM 'data.parquet' GROUP BY category ORDER BY total DESC`,
+    FROM 'data.parquet' WHERE contains(lower(region), lower(?))
+    GROUP BY category ORDER BY total DESC`,
   region: `
     SELECT region AS label, ROUND(SUM(amount), 2) AS total, SUM(quantity) AS quantity
-    FROM 'data.parquet' GROUP BY region ORDER BY total DESC`,
+    FROM 'data.parquet' WHERE contains(lower(region), lower(?))
+    GROUP BY region ORDER BY total DESC`,
   month: `
     SELECT strftime(event_date, '%Y-%m') AS label, ROUND(SUM(amount), 2) AS total, SUM(quantity) AS quantity
-    FROM 'data.parquet' GROUP BY label ORDER BY label`,
+    FROM 'data.parquet' WHERE contains(lower(region), lower(?))
+    GROUP BY label ORDER BY label`,
 }
 
 function App() {
   const connection = useRef<duckdb.AsyncDuckDBConnection | null>(null)
   const db = useRef<duckdb.AsyncDuckDB | null>(null)
+  const fileRegistration = useRef<Promise<void> | null>(null)
   const [queryName, setQueryName] = useState<QueryName>('category')
+  const [region, setRegion] = useState('')
   const [rows, setRows] = useState<Row[]>([])
   const [error, setError] = useState('')
-  const [loading, setLoading] = useState(true)
+  const [loading, setLoading] = useState(false)
+  const [searched, setSearched] = useState(false)
   const [ready, setReady] = useState(false)
 
   useEffect(() => {
     let worker: Worker | undefined
+    let database: duckdb.AsyncDuckDB | undefined
+    let currentConnection: duckdb.AsyncDuckDBConnection | undefined
+    let disposed = false
 
     async function initialize() {
       try {
         const workerInitStartedAt = performance.now()
         worker = new Worker(duckdbWorker)
-        db.current = new duckdb.AsyncDuckDB(new duckdb.ConsoleLogger(), worker)
-        await db.current.instantiate(duckdbWasm)
+        database = new duckdb.AsyncDuckDB(new duckdb.ConsoleLogger(), worker)
+        await database.instantiate(duckdbWasm)
+        if (disposed) return
         console.log(`DuckDB worker initialized in ${(performance.now() - workerInitStartedAt).toFixed(2)} ms`)
-        const parquetUrl = new URL(
-          `${import.meta.env.BASE_URL}data.parquet`,
-          document.baseURI,
-        ).href
-        await db.current.registerFileURL(
-          'data.parquet',
-          parquetUrl,
-          duckdb.DuckDBDataProtocol.HTTP,
-          false,
-        )
-        connection.current = await db.current.connect()
+        await database.open({
+          filesystem: { reliableHeadRequests: true, allowFullHTTPReads: false, forceFullHTTPReads: false },
+        })
+        if (disposed) return
+        currentConnection = await database.connect()
+        if (disposed) {
+          await currentConnection.close()
+          return
+        }
+        db.current = database
+        connection.current = currentConnection
         setReady(true)
-        setLoading(false)
       } catch (caught) {
-        setError(caught instanceof Error ? caught.message : String(caught))
-        setLoading(false)
+        if (!disposed) {
+          setError(caught instanceof Error ? caught.message : String(caught))
+          setLoading(false)
+        }
       }
     }
 
     void initialize()
     return () => {
-      void connection.current?.close()
-      void db.current?.terminate()
+      disposed = true
+      connection.current = null
+      db.current = null
+      fileRegistration.current = null
+      void currentConnection?.close()
+      void database?.terminate()
       worker?.terminate()
     }
   }, [])
- 
+
   useEffect(() => {
-    if (!ready || !connection.current) return
-    setLoading(true)
-    void connection.current.query(queries[queryName]).then((result) => {
-      setRows(result.toArray() as unknown as Row[])
-      setLoading(false)
-    }).catch((caught: unknown) => {
-      setError(caught instanceof Error ? caught.message : String(caught))
-      setLoading(false)
-    })
-  }, [queryName, ready])
+    const search = region.trim()
+    if (!search || !ready || !connection.current || !db.current) return
+
+    const currentConnection = connection.current
+    const database = db.current
+    let cancelled = false
+    const timer = window.setTimeout(() => {
+      async function searchRegion() {
+        try {
+          if (!fileRegistration.current) {
+            const parquetUrl = new URL(`${import.meta.env.BASE_URL}data.parquet`, document.baseURI).href
+            fileRegistration.current = database.registerFileURL(
+              'data.parquet',
+              parquetUrl,
+              duckdb.DuckDBDataProtocol.HTTP,
+              false,
+            ).catch((caught: unknown) => {
+              fileRegistration.current = null
+              throw caught
+            })
+          }
+          await fileRegistration.current
+          if (cancelled) return
+
+          const statement = await currentConnection.prepare(queries[queryName])
+          try {
+            if (cancelled) return
+            const result = await statement.query(search)
+            if (!cancelled) {
+              setRows(result.toArray() as unknown as Row[])
+              setSearched(true)
+            }
+          } finally {
+            await statement.close()
+          }
+        } catch (caught) {
+          if (!cancelled) setError(caught instanceof Error ? caught.message : String(caught))
+        } finally {
+          if (!cancelled) setLoading(false)
+        }
+      }
+
+      void searchRegion()
+    }, 350)
+
+    return () => {
+      cancelled = true
+      window.clearTimeout(timer)
+    }
+  }, [queryName, ready, region])
+
+  function resetResults(search: string) {
+    setRows([])
+    setSearched(false)
+    setLoading(Boolean(search.trim()) && (ready || !error))
+    if (ready) setError('')
+  }
 
   const chart = useMemo(() => {
     const width = 720
@@ -104,8 +166,22 @@ function App() {
       </p>
 
       <section className="controls">
+        <label htmlFor="region">Search region</label>
+        <input
+          id="region"
+          type="search"
+          value={region}
+          onChange={(event) => {
+            setRegion(event.target.value)
+            resetResults(event.target.value)
+          }}
+          placeholder="Enter a region"
+        />
         <label htmlFor="query">Choose a query</label>
-        <select id="query" value={queryName} onChange={(event) => setQueryName(event.target.value as QueryName)}>
+        <select id="query" value={queryName} onChange={(event) => {
+          setQueryName(event.target.value as QueryName)
+          resetResults(region)
+        }}>
           <option value="category">Revenue by category</option>
           <option value="region">Revenue by region</option>
           <option value="month">Revenue by month</option>
@@ -113,7 +189,10 @@ function App() {
       </section>
 
       {error ? <pre className="error">{error}</pre> : null}
+      {!region.trim() ? <p>Enter a region to load data.</p> : null}
+      {region.trim() && !ready && !error ? <p>Initializing DuckDB…</p> : null}
       {loading ? <p>Loading query…</p> : null}
+      {!loading && searched && rows.length === 0 ? <p>No matching regions found.</p> : null}
       {!loading && rows.length > 0 ? (
         <>
           <svg className="chart" viewBox={`0 0 ${chart.width} ${chart.height}`} role="img" aria-label="Revenue bar chart">
