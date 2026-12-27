@@ -7,4 +7,4 @@ npm install
 npm run dev
 ```
 
-Build the static site with `npm run build`, then publish the `dist` directory with a static host. No API is required: DuckDB initializes on page load, but the Parquet file is not accessed until a region is entered. The host must support HTTP byte-range requests, including a `HEAD` request with a `Range` header returning `206 Partial Content` and the file size as `Content-Length`. Full-file fallback is disabled. Cross-origin hosts must also permit CORS and expose the relevant response headers. The search may still need to read substantial data, especially if the file is not organized by region.
+Build the static site with `npm run build`, then publish the `dist` directory with a static host. No API is required: DuckDB initializes on page load, but the Parquet file is not accessed until a region is entered. The host should support HTTP byte-range requests for efficient reads. DuckDB can fall back to downloading the entire file if range reads fail. Cross-origin hosts must also permit CORS and expose the relevant response headers. The search may still need to read substantial data, especially if the file is not organized by region.

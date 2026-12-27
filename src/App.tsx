@@ -57,7 +57,7 @@ function App() {
         if (disposed) return
         console.log(`DuckDB worker initialized in ${(performance.now() - workerInitStartedAt).toFixed(2)} ms`)
         await database.open({
-          filesystem: { reliableHeadRequests: true, allowFullHTTPReads: false, forceFullHTTPReads: false },
+          filesystem: { reliableHeadRequests: false, allowFullHTTPReads: true, forceFullHTTPReads: false },
         })
         if (disposed) return
         currentConnection = await database.connect()
